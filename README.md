@@ -119,15 +119,38 @@
 
 ## 2. 输入端：谁往里写、怎么写
 
-| 通道 | 命令/接口 | origin 默认 | 说明 |
-|---|---|---|---|
-| CLI | `brain add "..." [--origin external --note 来源]` | self | `--at` 可补事件发生时间 |
-| HTTP | `POST 127.0.0.1:8765/ingest` | 参数指定 | iOS 快捷指令直调；serve 常驻 |
-| 文件夹 | `brain watch` 监听 `~/Inbox` | self；`fwd_` 前缀=external | `.md/.txt`，处理完移入 `processed/` |
-| MCP | `brain_remember(text, origin?)` | self | 接入 zcode/Claude Code 等 |
-| 定时器 | serve 每 60s | — | 只负责触发攒批提炼，不产生新输入 |
+### 2.1 先搞清楚：`brain` 命令是什么
 
-ingest 三件事（全部确定性，零 LLM，毫秒返回）：SHA256 去重（30 秒窗口内同内容直接返回已有 uid）、origin 打标（**存在 LLM 写不到的表列里，防伪造——转发进来的他人观点永远进不了你的自我认知层**）、双时间戳（"上个月发生的事"与"上个月才想起记下来"是两回事，检索按发生时间优先）。
+表里的 CLI 命令（`brain add` / `brain ask` / `brain serve` …）**是本项目自带的命令行工具**——由 `brainnet/ingest/cli.py`（typer 框架）实现，入口在 `pyproject.toml` 的 `[project.scripts] brain = "brainnet.ingest.cli:app"`。它不是系统命令，需要以下两种方式之一启用：
+
+```bash
+# 方式 A（推荐，零污染）：在项目目录内用 uv 代理运行，所有命令加 uv run 前缀
+cd /Users/zhengshan/project/ai/memory-dir/brainnet    # 本项目路径
+uv sync --all-extras                                  # 首次：装依赖并注册 brain 命令
+uv run brain add "随手记一条"                          # 之后这样用
+uv run brain serve                                    # 起服务（HTTP/页面/定时任务）
+
+# 方式 B（任意目录直接用 brain）：全局安装一次（已实测；extras 必须用 PEP 508 语法附在路径后）
+uv tool install --editable "/Users/zhengshan/project/ai/memory-dir/brainnet[server,mcp]"
+brain add "随手记一条"                                 # 之后在任意目录可直接 brain xxx
+# 更新代码后无需重装（editable）；卸载：uv tool uninstall brainnet
+```
+
+本文档为简洁一律写 `brain xxx`；用方式 A 时请自行脑补 `uv run ` 前缀。
+
+### 2.2 五个输入通道
+
+| 通道 | 命令/接口 | origin 默认 | 怎么启动 / 用在哪 |
+|---|---|---|---|
+| CLI | `brain add "..." [--origin external --note 来源]` | self | §2.1 两种方式任一；`--at` 可补事件发生时间 |
+| HTTP | `POST 127.0.0.1:8765/ingest` | 参数指定 | 先 `brain serve` 常驻（同时托管页面和定时任务）；iOS 快捷指令把 URL 指到这里即可手机记录 |
+| 文件夹 | `brain watch` | self；`fwd_` 前缀=external | 单独起 `brain watch`（或 serve 之外再开一个终端）；监听 `~/Inbox`（可在 config.yaml 改），`.md/.txt` 落盘即入库，处理完移入 `processed/` |
+| MCP | 工具 `brain_remember(text, origin?)` | self | `fastmcp run brainnet/mcp_server.py` 启动，配置到 zcode/Claude Code 等 agent 宿主后，宿主里直接调用（宿主怎么配 MCP 见各自文档） |
+| 定时器 | serve 内置，每 60s | — | 不是输入口：只负责触发攒批提炼与提醒检查，不产生新记录 |
+
+### 2.3 ingest 收到一条记录后做的三件事
+
+全部确定性、零 LLM、毫秒返回：SHA256 去重（30 秒窗口内同内容直接返回已有 uid）、origin 打标（**存在 LLM 写不到的表列里，防伪造——转发进来的他人观点永远进不了你的自我认知层**）、双时间戳（"上个月发生的事"与"上个月才想起记下来"是两回事，检索按发生时间优先）。
 
 ## 3. 提炼 distill：从哪里提取、Prompt 长什么样
 
@@ -325,16 +348,16 @@ uv run pytest tests/ -q       # 38 项测试
 mkdir -p ~/.brainnet && cp config.example.yaml ~/.brainnet/config.yaml
 export BRAINNET_LLM_API_KEY=sk-xxx    # OpenAI 兼容 key（如智谱）；不配则降级模式
 
-# 日常使用
-brain add "和张三在杭州聊了记忆系统，他认为知识网比向量库更符合人类检索习惯"
-brain add "转发的观点：..." --origin external --note "转自张三微信"
-brain add "下周三提醒我给张三发方案"          # plan 类自动生成定时提醒
-brain distill --now                          # 立即提炼（否则攒批自动）
-brain ask "上个月和张三聊了什么？"             # 时间线/实体卡/来源结构化回答
-brain ask "张三是谁？我们什么关系？"           # 实体卡 + 图 2 跳关联
-brain dream --now                            # 手动巩固（默认每日 03:00 自动）
-brain status                                 # 总览 + 到期提醒
-brain export -o ~/MyBrain                    # 导出 Obsidian vault
+# 日常使用（brain 命令的安装方式见第一部分 §2.1；下面以 uv run 前缀为例）
+uv run brain add "和张三在杭州聊了记忆系统，他认为知识网比向量库更符合人类检索习惯"
+uv run brain add "转发的观点：..." --origin external --note "转自张三微信"
+uv run brain add "下周三提醒我给张三发方案"          # plan 类自动生成定时提醒
+uv run brain distill --now                          # 立即提炼（否则攒批自动）
+uv run brain ask "上个月和张三聊了什么？"             # 时间线/实体卡/来源结构化回答
+uv run brain ask "张三是谁？我们什么关系？"           # 实体卡 + 图 2 跳关联
+uv run brain dream --now                            # 手动巩固（默认每日 03:00 自动）
+uv run brain status                                 # 总览 + 到期提醒
+uv run brain export -o ~/MyBrain                    # 导出 Obsidian vault
 ```
 
 **降级模式**（不配 key）：ingest/检索/时间线/衰减归档/git 快照照常工作；distill 退化为原文粗记忆（不织网）、检索 BM25-only、矛盾检测与晋升跳过——"记得住、查得到、不丢数据、不崩溃"的最小闭环。各功能的具体降级行为与恢复方法见下方 **FAQ Q1 / Q7**。
