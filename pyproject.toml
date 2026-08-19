@@ -1,0 +1,34 @@
+[project]
+name = "brainnet"
+version = "0.1.0"
+description = "个人第二大脑记忆引擎：分层记忆 + 知识网 + 睡眠巩固 + 领域自动孵化"
+requires-python = ">=3.12"
+dependencies = [
+    "sqlite-vec>=0.1.6",
+    "jieba>=0.42.1",
+    "networkx>=3.3",
+    "python-louvain>=0.16",
+    "typer>=0.12",
+    "rich>=13.7",
+    "pydantic>=2.7",
+    "pyyaml>=6.0",
+    "httpx>=0.27",
+]
+
+[project.optional-dependencies]
+server = ["fastapi>=0.111", "uvicorn[standard]>=0.30", "apscheduler>=3.10"]
+mcp = ["fastmcp>=2.3"]
+dev = ["pytest>=8.2"]
+
+[project.scripts]
+brain = "brainnet.ingest.cli:app"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["brainnet"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

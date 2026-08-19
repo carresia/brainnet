@@ -1,0 +1,35 @@
+# brainnet 配置样例。复制到 ~/.brainnet/config.yaml 后修改。
+# 所有配置均可被环境变量覆盖：BRAINNET_LLM__API_KEY=x（双下划线分层）
+data_dir: ~/.brainnet
+
+llm:
+  base_url: https://open.bigmodel.cn/api/paas/v4   # 任意 OpenAI 兼容端点；本地 Ollama: http://localhost:11434/v1
+  api_key: env:BRAINNET_LLM_API_KEY                 # 无 key → NoopLLM 降级（BM25-only 仍可用）
+  model_distill: glm-4-flash                        # mini 档：提炼/实体判定
+  model_main: glm-4-air                             # 中档：矛盾判定/答案组装
+  model_strong: glm-4-plus                          # 强档：领域孵化综述
+embedding:
+  provider: openai_compatible                       # none → BM25-only
+  model: embedding-3
+  dim: 384                                          # 换模型须重建向量索引（自动协商）
+ingest:
+  batch_min: 3
+  idle_seconds: 600
+recall:
+  budget_ms: 8000
+  max_hits: 12
+dream:
+  cron_hour: 3
+  confirm_mode: false                               # true 时矛盾取代写入 pending 待 brain dream --approve
+  incubate:
+    min_mem: 15
+    min_ent: 8
+    min_cohesion: 0.25
+    warmup_recall_logs: 50                          # 冷启动：recall_log 少于该值时不要求使用信号
+    min_queries_30d: 5
+server:
+  host: 127.0.0.1
+  port: 8765
+watch:
+  inbox_dir: ~/Inbox                                # 文件投递目录；fwd_ 前缀文件视为 external
+  poll_seconds: 15
