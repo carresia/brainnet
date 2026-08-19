@@ -35,8 +35,12 @@ def connect(cfg: Config) -> sqlite3.Connection:
 
 
 def init_db(conn: sqlite3.Connection, cfg: Config) -> None:
-    """建表 + 维度协商：embedding 维度变化时 vec 表作废重建（向量是派生态）。"""
+    """建表 + 轻量迁移 + 维度协商：embedding 维度变化时 vec 表作废重建（派生态）。"""
     conn.executescript(SCHEMA_PATH.read_text(encoding="utf-8"))
+    # 迁移：domains.pinned（v0.2 置顶功能）
+    cols = [r[1] for r in conn.execute("PRAGMA table_info(domains)")]
+    if "pinned" not in cols:
+        conn.execute("ALTER TABLE domains ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0")
     dim = cfg.embedding.dim
     row = conn.execute(
         "SELECT value FROM meta WHERE key='vec_dim'").fetchone()

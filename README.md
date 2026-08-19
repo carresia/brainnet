@@ -342,6 +342,8 @@ brain export -o ~/MyBrain                    # 导出 Obsidian vault
 ## 接入方式
 
 - **CLI**：如上。
+- **Brain Map 可视化**（`web/`，React + ECharts）：`cd web && npm install && npm run build` 后，`brain serve` 打开 `http://127.0.0.1:8765/` —— 大脑分区卡片墙（fMRI 式激活热度着色）、萌芽区差距提示与催熟、情景流｜语义网双栏（海马体 vs 新皮层）、搜索激活扩散发光（命中实体 2 跳邻域高亮）、待办意图条、记忆体检面板（认知更新率/独立思考占比）。开发模式：`cd web && npm run dev`（5173 端口，代理到 8765）。
+- **模型档位管理**：`brain config show / set llm.model_main <模型名> / test`——三档模型与 embedding 任意替换（写回 yaml 保留注释；test 逐档真实调用验证连通与维度）。
 - **本地 HTTP**（iOS 快捷指令可直调）：`brain serve` → `POST 127.0.0.1:8765/ingest {"content":"..."}` / `POST /ask {"query":"..."}`；内置定时任务（每日 dream、每分钟攒批提炼与提醒检查）。
 - **文件夹投递**：`brain watch` 监听 `~/Inbox`（配置可改），`.md/.txt` 自动入库，处理完移入 `processed/`；文件名 `fwd_` 前缀 = external 来源。
 - **MCP**（接入 zcode / Claude Code 等）：`fastmcp run brainnet/mcp_server.py`，工具：`brain_remember / brain_search / brain_get / brain_ask / brain_distill_now`（search 返回紧凑索引，按需 get 全量——渐进披露）。
@@ -356,7 +358,7 @@ brain export -o ~/MyBrain                    # 导出 Obsidian vault
 
 ## 测试
 
-38 项测试覆盖：ingest 去重/攒批、时间解析（12 种中文模式）、distill 全链路与 schema 重试、实体三层消解、bigram 中文检索、RRF 多路融合、取代链、使用驱动晋升与损失率回退、领域孵化（冷启动豁免/使用门槛/重叠增量）、无 key 端到端降级。
+45 项测试覆盖：ingest 去重/攒批、时间解析（12 种中文模式）、distill 全链路与 schema 重试、实体三层消解、bigram 中文检索、RRF 多路融合、取代链、使用驱动晋升与损失率回退、领域孵化（冷启动豁免/使用门槛/重叠增量）、无 key 端到端降级、**Brain Map API（分区涌现/萌芽提示/催熟/改名/置顶/时间线/体检）与真实 HTTP POST 冒烟**。
 
 ```bash
 uv run pytest tests/ -q

@@ -14,25 +14,30 @@ from ..dream.runner import dream_run
 
 log = logging.getLogger("brainnet.server")
 
+# 请求模型必须在模块级定义：本文件启用了 from __future__ import annotations，
+# FastAPI 的类型解析拿不到函数内的局部类（会误判为 query 参数）。
+from pydantic import BaseModel
+
+
+class IngestReq(BaseModel):
+    content: str
+    origin: str = "self"
+    origin_note: str | None = None
+    occurred_at: str | None = None
+
+
+class AskReq(BaseModel):
+    query: str
+    include_history: bool = False
+
 
 def build_app(cfg: Config, with_scheduler: bool = True):
     from fastapi import FastAPI
-    from pydantic import BaseModel
 
     app = FastAPI(title="brainnet", version="0.1.0")
     ensure_dirs(cfg)
     conn = connect(cfg)
     init_db(conn, cfg)
-
-    class IngestReq(BaseModel):
-        content: str
-        origin: str = "self"
-        origin_note: str | None = None
-        occurred_at: str | None = None
-
-    class AskReq(BaseModel):
-        query: str
-        include_history: bool = False
 
     @app.post("/ingest")
     def do_ingest(req: IngestReq):
@@ -57,6 +62,15 @@ def build_app(cfg: Config, with_scheduler: bool = True):
     @app.post("/dream/now")
     def do_dream():
         return dream_run(conn, cfg)
+
+    # Brain Map API + 前端静态托管（web/dist 存在时）
+    from ..server.map_api import build_map_router
+    app.include_router(build_map_router(cfg, conn))
+    from pathlib import Path as _P
+    dist = _P(__file__).resolve().parent.parent.parent / "web" / "dist"
+    if dist.exists():
+        from fastapi.staticfiles import StaticFiles
+        app.mount("/", StaticFiles(directory=dist, html=True), name="web")
 
     if with_scheduler:
         from apscheduler.schedulers.asyncio import AsyncIOScheduler
