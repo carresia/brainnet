@@ -64,7 +64,7 @@ class OpenAICompatLLM:
             body["response_format"] = {"type": "json_object"}
         resp = self._client.post(
             f"{self.cfg.base_url.rstrip('/')}/chat/completions",
-            headers={"Authorization": f"Bearer {self.cfg.api_key}"},
+            headers={"Authorization": f"Bearer {self.cfg.api_key or 'local'}"},
             json=body,
         )
         resp.raise_for_status()
@@ -126,6 +126,7 @@ def extract_json(text: str) -> dict | str:
 
 
 def make_llm(cfg: LLMConfig) -> OpenAICompatLLM | NoopLLM:
-    if cfg.api_key:
+    # 本地端点（Ollama/LM Studio）无需鉴权，免 key 启用
+    if cfg.api_key or any(h in cfg.base_url for h in ("localhost", "127.0.0.1")):
         return OpenAICompatLLM(cfg)
     return NoopLLM()

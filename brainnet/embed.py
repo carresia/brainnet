@@ -62,7 +62,7 @@ class OpenAICompatEmbed:
         try:
             resp = self._client.post(
                 f"{self.cfg.base_url.rstrip('/')}/embeddings",
-                headers={"Authorization": f"Bearer {self.cfg.api_key}"},
+                headers={"Authorization": f"Bearer {self.cfg.api_key or 'local'}"},
                 json={"model": self.cfg.model, "input": texts},
             )
             resp.raise_for_status()
@@ -82,6 +82,8 @@ class OpenAICompatEmbed:
 
 
 def make_embedder(cfg: EmbedConfig) -> OpenAICompatEmbed | NoopEmbed:
-    if cfg.provider != "none" and cfg.api_key:
+    # 本地端点（Ollama/LM Studio）无需鉴权，免 key 启用
+    if cfg.provider != "none" and (
+            cfg.api_key or any(h in cfg.base_url for h in ("localhost", "127.0.0.1"))):
         return OpenAICompatEmbed(cfg)
     return NoopEmbed()
