@@ -337,16 +337,60 @@ brain status                                 # 总览 + 到期提醒
 brain export -o ~/MyBrain                    # 导出 Obsidian vault
 ```
 
-**降级模式**（不配 key）：ingest/检索/时间线/衰减归档/git 快照照常工作；distill 退化为原文粗记忆（不织网）、检索 BM25-only、矛盾检测与晋升跳过——"记得住、查得到、不丢数据、不崩溃"的最小闭环。L0 不可变 ⇒ 配 key 后重置 `raw_records.distilled=0` 再 `brain distill --now` 可全量重放重建知识网。
+**降级模式**（不配 key）：ingest/检索/时间线/衰减归档/git 快照照常工作；distill 退化为原文粗记忆（不织网）、检索 BM25-only、矛盾检测与晋升跳过——"记得住、查得到、不丢数据、不崩溃"的最小闭环。各功能的具体降级行为与恢复方法见下方 **FAQ Q1 / Q7**。
 
 ## 接入方式
 
 - **CLI**：如上。
 - **Brain Map 可视化**（`web/`，React + ECharts）：`cd web && npm install && npm run build` 后，`brain serve` 打开 `http://127.0.0.1:8765/` —— 大脑分区卡片墙（fMRI 式激活热度着色）、萌芽区差距提示与催熟、情景流｜语义网双栏（海马体 vs 新皮层）、搜索激活扩散发光（命中实体 2 跳邻域高亮）、待办意图条、记忆体检面板（认知更新率/独立思考占比）。开发模式：`cd web && npm run dev`（5173 端口，代理到 8765）。
-- **模型档位管理**：`brain config show / set llm.model_main <模型名> / test`——三档模型与 embedding 任意替换（写回 yaml 保留注释；test 逐档真实调用验证连通与维度）。
+- **模型档位管理**：`brain config show / set llm.model_main <模型名> / test`——三档模型与 embedding 任意替换（写回 yaml 保留注释；test 逐档真实调用验证连通与维度）。智谱 / DeepSeek / 本地 Ollama 三种配置速查表见下方 **FAQ Q2**。
 - **本地 HTTP**（iOS 快捷指令可直调）：`brain serve` → `POST 127.0.0.1:8765/ingest {"content":"..."}` / `POST /ask {"query":"..."}`；内置定时任务（每日 dream、每分钟攒批提炼与提醒检查）。
 - **文件夹投递**：`brain watch` 监听 `~/Inbox`（配置可改），`.md/.txt` 自动入库，处理完移入 `processed/`；文件名 `fwd_` 前缀 = external 来源。
 - **MCP**（接入 zcode / Claude Code 等）：`fastmcp run brainnet/mcp_server.py`，工具：`brain_remember / brain_search / brain_get / brain_ask / brain_distill_now`（search 返回紧凑索引，按需 get 全量——渐进披露）。
+
+## 常见问题（FAQ）
+
+**Q1：不配 API key 能用吗？「降级模式」到底是什么？**
+能用。降级模式 = 零 AI 的确定性最小闭环：
+
+| 功能 | 降级模式下的行为 |
+|---|---|
+| `brain add` / 去重 / origin 打标 | **完全一样**（ingest 本来就零 LLM） |
+| distill | 每条原文整条存为粗记忆——一字不丢，但不拆原子记忆、不织网 |
+| `brain ask` | BM25 中文检索照常命中，回答不经 LLM 组织（直接输出时间线+来源） |
+| dream | 衰减/归档/git 快照照跑；矛盾检测、领域孵化、CORE 晋升跳过 |
+| 提醒 intents | 不会自动识别（粗记忆不含 intent 结构） |
+
+一句话：**记得住、查得到、不丢数据、不崩溃**，只是失去"理解"能力。L0 不可变，随时可配 key 后重放（见 Q7）。
+
+**Q2：怎么换模型？换哪家？**
+用 `brain config show / set / test`（见「接入方式」）。厂商速查表：
+
+| 场景 | llm.base_url | 三档模型 | embedding |
+|---|---|---|---|
+| 智谱（默认） | `https://open.bigmodel.cn/api/paas/v4` | glm-4-flash / glm-4-air / glm-4-plus | embedding-3，dim 384 |
+| DeepSeek | `https://api.deepseek.com/v1` | deepseek-chat / deepseek-chat / deepseek-reasoner | 无自家 embedding，建议保留智谱或转本地 |
+| 本地 Ollama（免费离线） | `http://localhost:11434/v1` | `ollama pull qwen2.5:7b`（内存充裕强档用 14b） | `ollama pull bge-m3`，dim 1024 |
+
+注意三点：**本地地址（localhost/127.0.0.1）自动免 key**，云端需 `export BRAINNET_LLM_API_KEY=...`；**换 embedding 模型必须同步改 dim**（`brain config set embedding.dim <实际维度>`，系统自动重建向量索引，数据无损）；改完必跑 `brain config test` 验证连通与维度。
+
+**Q3：`http://localhost:11434/v1` 打开是 404，是什么？**
+那不是给人看的网页——它是 Ollama 的 OpenAI 兼容 **API 端点**，只接受程序发的 POST 请求（聊天/向量），浏览器 GET 返回 404 属正常。看 Ollama 状态访问 `http://localhost:11434/`（返回 "Ollama is running"），看已装模型用 `curl localhost:11434/api/tags`。brainnet 自己的页面是 `http://127.0.0.1:8765/`。
+
+**Q4：Brain Map 页面打不开 / 是空的？**
+两个前提：① 页面由 `brain serve` 托管在 `127.0.0.1:8765`，先起服务；② 前端需先构建一次（`cd web && npm install && npm run build`）。页面空白通常是**还没记录**——分类是长出来的：某主题积累 ≥15 条记忆、≥8 个实体且被反复问过，才自动孵化成分区；积累期以「萌芽/发展中」卡片显示还差多少（也可点卡片上的「立即建库」催熟）。
+
+**Q5：记了矛盾的信息怎么办？旧记忆会被删掉吗？**
+不用手动处理，也**永远不会物理删除**。每晚 dream 自动检测矛盾（同实体 + 内容向量相似 + LLM 判定，带非冲突白名单）：旧记忆标记 `superseded`、新记忆挂 `supersedes` 指针（append-only 取代链，机制详见第一部分 §5）。检索默认只返回新认知，`brain ask "..." --history` 可查"被推翻的旧认知"——认知演变史本身也是记忆。
+
+**Q6：我的数据在哪？怎么备份 / 多设备同步？**
+全部在本地 `~/.brainnet/`，且它本身就是 git 仓库：备份 = push 到你的私有远端；多设备 = 各设备 pull/push；dream 每晚自动 commit 快照，任何一次巩固都可回滚。真相源是人可读的文件（`data/inbox/*.jsonl` 等），SQLite 索引任何时候可重建。
+
+**Q7：先用降级模式记了一阵，后来配了 key，历史要重记吗？**
+不用。历史原文都在 L0，重放即可：`sqlite3 ~/.brainnet/brain.sqlite "UPDATE raw_records SET distilled=0"`，然后 `brain distill --now` —— 全部历史会被完整提炼成知识网（专门的 `--rebuild` 命令在路线图上，见「已知边界」）。
+
+**Q8：为什么检索不到某条记忆？**
+按概率排查：① 查询词与内容无共同 bigram——单字查询不命中索引，用 ≥2 字的词（"张三"而不是"张"）；② 记忆可能已被归档——页面勾选「显示归档冷区」，或 CLI 加 `--history`；③ 未配 embedding 时纯 BM25 不懂"换说法"（"跑步"搜不到"马拉松"）——配好 embedding 后按 Q7 重放即获得语义检索。
 
 ## 已知边界（设计取舍）
 
