@@ -143,12 +143,82 @@ brain add "随手记一条"                                 # 之后在任意目
 | 通道 | 命令/接口 | origin 默认 | 怎么启动 / 用在哪 |
 |---|---|---|---|
 | CLI | `brain add "..." [--origin external --note 来源]` | self | §2.1 两种方式任一；`--at` 可补事件发生时间 |
-| HTTP | `POST 127.0.0.1:8765/ingest` | 参数指定 | 先 `brain serve` 常驻（同时托管页面和定时任务）；iOS 快捷指令把 URL 指到这里即可手机记录 |
-| 文件夹 | `brain watch` | self；`fwd_` 前缀=external | 单独起 `brain watch`（或 serve 之外再开一个终端）；监听 `~/Inbox`（可在 config.yaml 改），`.md/.txt` 落盘即入库，处理完移入 `processed/` |
+| HTTP | `POST 127.0.0.1:8765/ingest` | 参数指定 | 先 `brain serve` 常驻；curl 示例与手机（iOS 快捷指令）完整配置步骤见 §2.3 |
+| 文件夹 | `brain watch` | self；`fwd_` 前缀=external | 单独起 `brain watch`；`fwd_` 前缀的含义与完整说明见 §2.3 |
 | MCP | 工具 `brain_remember(text, origin?)` | self | `fastmcp run brainnet/mcp_server.py` 启动，配置到 zcode/Claude Code 等 agent 宿主后，宿主里直接调用（宿主怎么配 MCP 见各自文档） |
-| 定时器 | serve 内置，每 60s | — | 不是输入口：只负责触发攒批提炼与提醒检查，不产生新记录 |
+| 定时器 | serve 内置 APScheduler | — | 不是输入口；它具体跑哪些任务、"3 小时后提醒我"是否真的会响、以什么形式提醒——见 §2.4 |
 
-### 2.3 ingest 收到一条记录后做的三件事
+### 2.3 通道操作详解
+
+#### HTTP：curl 与手机记录
+
+本机 curl（serve 跑着即可）：
+
+```bash
+curl -X POST 127.0.0.1:8765/ingest \
+  -H 'Content-Type: application/json' \
+  -d '{"content": "和张三聊了记忆系统的设计", "origin": "self"}'
+# 返回 {"ok":true,"uid":"raw_xxx","keyword_intents_fired":[]}
+# 可选字段：origin("self"|"external")、origin_note("转自李四微信")、occurred_at("2026-08-12T14:00:00")
+```
+
+**用 iPhone 随手记**（iOS 快捷指令 → 你 Mac 上的 brain，照做即可）：
+
+1. **同一 Wi-Fi**：iPhone 和 Mac 连同一个 Wi-Fi。
+2. **查 Mac 的局域网 IP**：Mac 终端跑 `ipconfig getifaddr en0`，得到类似 `192.168.1.5`。
+3. **让 serve 接受局域网访问**（默认只听本机 127.0.0.1，手机连不上）：
+   ```bash
+   uv run brain config set server.host 0.0.0.0    # 监听所有网卡
+   uv run brain serve                               # 重启服务
+   ```
+   首次启动 macOS 会弹防火墙询问，点「允许」。⚠️ 服务无鉴权，**只在自己家的 Wi-Fi 这么用**；离开家前改回 `server.host 127.0.0.1`。
+4. **建快捷指令**（iPhone「快捷指令」App → 右上角 ＋ 新建）：
+   - 添加动作 → 搜「获取 URL 内容」（Get Contents of URL）
+   - URL 填 `http://192.168.1.5:8765/ingest`（换成你的 IP）
+   - 展开该动作的「显示更多」：方法选 **POST**，请求体选 **JSON**，添加字段 `content`，值点右侧的**变量图标**选「快捷指令输入」
+   - 点顶部 ⓘ → 打开「在共享表单中显示」→ 命名如「记到大脑」→ 完成
+5. **使用**：任何 App 里选中文本 → 分享 → 「记到大脑」→ 文本就进了 Mac 上的大脑（Mac 需开机且 serve 在跑）。
+
+#### 文件夹投递：`fwd_` 前缀是什么意思
+
+文件投递没有命令行参数可传，**文件名就是元数据**：
+
+```
+~/Inbox/
+  周会纪要.md          ← 你自己写的内容          → origin=self（你的想法）
+  fwd_李四推荐的文章.md  ← fwd = forwarded（转发）  → origin=external（别人的观点）
+```
+
+为什么要区分：origin=external 的内容**永远进不了你的自我认知层**（persona/CORE），领域综述里会被标为「外部观点」并注明来源（机制见第一部分 §12 Provenance）。所以：自己写的笔记正常命名；从微信/网页复制来的别人观点，文件名加 `fwd_` 前缀。
+
+完整生命周期：启动 `uv run brain watch`（与 serve 是两个独立进程，需再开一个终端）→ 每 15 秒扫描一次 `~/Inbox`（目录可在 config.yaml 的 `watch.inbox_dir` 改）→ 发现新的 `.md`/`.txt` → 读全文入库 → 文件移入 `~/Inbox/processed/` 留档。同内容有 30 秒去重保护。
+
+### 2.4 定时器：它到底跑什么、"提醒我"真的会响吗
+
+serve 启动时注册了三个 APScheduler 任务（`server/http_api.py`）：
+
+| 任务 | 频率 | 作用 |
+|---|---|---|
+| 攒批提炼 | 每 60 秒 | 检查待提炼记录是否攒够（≥3 条或闲置 10 分钟），够则触发 distill |
+| **意图检查** | 每 60 秒 | 扫描 intents 表：`trigger_time` 到期 → **macOS 系统通知**（右上角横幅，进通知中心）→ 标记 fired |
+| 夜间 dream | 每日 03:00 | 巩固：衰减/矛盾取代/领域孵化（周日加晋升与反思） |
+
+**"3 小时后提醒我写工作总结"的完整链路与前提**：
+
+```bash
+uv run brain add "3小时后提醒我写今天的工作总结"
+uv run brain distill --now    # LLM 识别为 plan 类型 → 生成 intent，trigger_time=现在+3h（绝对时间）
+                               # 到点后（serve 在跑）→ Mac 右上角弹出系统通知
+```
+
+三个前提，缺一不响（诚实清单）：
+1. **LLM 已配置**——提醒时间由 LLM 从你的自然语言里解析（"3 小时后" → 绝对时间戳）。降级模式（无 key）下这句话只是一条普通记忆，**不会**生成提醒；
+2. **serve 常驻在跑**——到点检查由 serve 的每分钟任务执行；serve 没跑的期间到期的提醒，会在下次 `brain serve` 启动或 `brain status` 时补发（惰性检查）；
+3. **Mac 未深度睡眠**——合盖睡眠期间通知会推迟到唤醒后弹出。手机上收不到（通知只发在 Mac 本机）。
+
+提醒的另一种形态：关键词触发（不用等时间）。例如记录"下次提到『发布会』时提醒我看排练视频"——任何人（包括你自己）之后往 brain 里记的内容命中关键词，会立刻弹通知（60 分钟冷却防重复）。
+
+### 2.5 ingest 收到一条记录后做的三件事
 
 全部确定性、零 LLM、毫秒返回：SHA256 去重（30 秒窗口内同内容直接返回已有 uid）、origin 打标（**存在 LLM 写不到的表列里，防伪造——转发进来的他人观点永远进不了你的自我认知层**）、双时间戳（"上个月发生的事"与"上个月才想起记下来"是两回事，检索按发生时间优先）。
 
@@ -339,10 +409,23 @@ intents:      active ──trigger_time 到期──▶ fired（通知）
 
 ## 快速开始
 
+### 0. 前置条件（一次性的环境准备）
+
+| 工具 | 必需吗 | 安装 | 说明 |
+|---|---|---|---|
+| **uv** | 必需 | `curl -LsSf https://astral.sh/uv/install.sh \| sh` | Python 包管理器（替代 pip/venv/pip-tools 三件套） |
+| Python ≥3.12 | 必需 | 通常 Mac 已有；没有也不用手动装 | **uv 可以自动下载管理 Python**：`uv sync` 发现没有合适版本会自己拉一个 |
+| Node + npm | 可选 | [nodejs.org](https://nodejs.org) 或 `brew install node` | 只在想用 Brain Map 可视化页面时需要（构建前端 `web/`）；纯 CLI 用法不需要 |
+| Ollama | 可选 | [ollama.com](https://ollama.com) | 只在想完全免费离线跑本地模型时需要（FAQ Q2 场景 C） |
+
+**要不要手动建虚拟环境？不要。** `uv sync` 会在项目目录下**自动创建独立的 `.venv/`**（与系统 Python 和其他项目完全隔离，删掉即卸载）并把依赖锁进 `uv.lock`——这正是用 uv 的原因，保持环境干净这件事它替你做了。你不需要执行任何 `python -m venv` / `activate` 之类的操作，`uv run` 会自动用这个环境。
+
+### 1. 安装与验证
+
 ```bash
-cd brainnet
-uv sync --all-extras          # 安装依赖（Python ≥3.12，SQLite FTS5 内置）
-uv run pytest tests/ -q       # 38 项测试
+cd /Users/zhengshan/project/ai/memory-dir/brainnet   # 本项目路径
+uv sync --all-extras          # 安装依赖（首次会自动创建 .venv，见上面"前置条件"）
+uv run pytest tests/ -q       # 47 项测试全绿即安装成功
 
 # 配置（可选；无配置也能跑，走降级路径）
 mkdir -p ~/.brainnet && cp config.example.yaml ~/.brainnet/config.yaml
@@ -425,7 +508,7 @@ uv run brain export -o ~/MyBrain                    # 导出 Obsidian vault
 
 ## 测试
 
-45 项测试覆盖：ingest 去重/攒批、时间解析（12 种中文模式）、distill 全链路与 schema 重试、实体三层消解、bigram 中文检索、RRF 多路融合、取代链、使用驱动晋升与损失率回退、领域孵化（冷启动豁免/使用门槛/重叠增量）、无 key 端到端降级、**Brain Map API（分区涌现/萌芽提示/催熟/改名/置顶/时间线/体检）与真实 HTTP POST 冒烟**。
+47 项测试覆盖：ingest 去重/攒批、时间解析（12 种中文模式）、distill 全链路与 schema 重试、实体三层消解、bigram 中文检索、RRF 多路融合、取代链、使用驱动晋升与损失率回退、领域孵化（冷启动豁免/使用门槛/重叠增量）、无 key 端到端降级、**Brain Map API（分区涌现/萌芽提示/催熟/改名/置顶/时间线/体检）与真实 HTTP POST 冒烟**。
 
 ```bash
 uv run pytest tests/ -q
